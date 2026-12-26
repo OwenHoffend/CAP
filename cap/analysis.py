@@ -6,6 +6,7 @@ import numpy as np
 from cap.copula import FHCopula, mv_from_copula
 from cap.ptm import check_ptm
 from cap.scc import scc_matrix
+from cap.sng_model import solve_sng_model
 from cap.vectors import dv_to_mv, mv_to_dv
 
 
@@ -22,13 +23,14 @@ def analyze(ptm, P, C_in=None, model=None):
     """Output probabilities and SCC matrix of a circuit: p_out = Q_m M_f^T Q_n^-1 p_in, (26).
 
     ptm: 2^n x 2^m PTM. P: the n input probabilities. Give exactly one of C_in, the target input
-    SCC matrix, or model, an SNG model (s, A).
+    SCC matrix, or model, an SNG model (s, A). C_in is passed to `solve_sng_model`, which raises
+    ValueError if it finds no model. The result holds for the model it returns; other models can
+    match the same C_in and give a different P_out.
     """
     if (C_in is None) == (model is None):
         raise ValueError("give exactly one of C_in and model")
     if C_in is not None:
-        raise NotImplementedError("solving for the SNG model of C_in is not built yet; "
-                                  "pass model=(s, A)")
+        model = solve_sng_model(C_in)
     ptm, n, m = check_ptm(ptm)
     copula = FHCopula(*model)
     if copula.n != n:
