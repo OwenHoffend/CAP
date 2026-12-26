@@ -76,21 +76,24 @@ def _signs_and_components(C):
     return s, components
 
 
-def _solve_component(C, component, tol, rng):
-    """Magnitudes A for one component, trying n* upward from a lower bound. C holds |C_ij|."""
-    n = len(C)
+def _solve_component(C_abs, component, tol, rng):
+    """Magnitudes A for one component, trying n* upward from a lower bound.
+
+    C_abs holds |C_ij|, which equals the target s_i s_j C_ij of (13) because s_i s_j = sign(C_ij).
+    """
+    n = len(C_abs)
     names = ", ".join(f"X{j + 1}" for j in component)
     # |C| = A^T A + a diagonal matrix with entries 1 - sum_k A_kj^2 >= 0, so it must be PSD.
-    if np.linalg.eigvalsh(C)[0] < -n * tol:
+    if np.linalg.eigvalsh(C_abs)[0] < -n * tol:
         raise ValueError(f"C is not LD: its magnitudes are not positive semidefinite for {names}")
     best_error, stalled = np.inf, 0
-    for n_star in range(_min_rns(C), n * (n + 1) // 2 + 1):
+    for n_star in range(_min_rns(C_abs), n * (n + 1) // 2 + 1):
         previous = best_error
         for start in range(TRIANGULAR_STARTS + GENERAL_STARTS):
-            A = _local_solve(C, n_star, rng, triangular=start < TRIANGULAR_STARTS)
-            error = _max_error(A, C)
+            A = _local_solve(C_abs, n_star, rng, triangular=start < TRIANGULAR_STARTS)
+            error = _max_error(A, C_abs)
             if error <= tol:
-                return _drop_tiny_entries(A, C, tol)
+                return _drop_tiny_entries(A, C_abs, tol)
             best_error = min(best_error, error)
             if n_star == 1:                 # A is all ones, so there is nothing else to try
                 break
@@ -101,28 +104,28 @@ def _solve_component(C, component, tol, rng):
                      f"{best_error:.2g} (tol = {tol:g}), so C is probably not LD")
 
 
-def _min_rns(C):
+def _min_rns(C_abs):
     """Lower bound on n*: the size of a (greedily chosen) set of mutually uncorrelated SNs."""
     chosen = []
-    for i in np.argsort(np.count_nonzero(C, axis=1), kind="stable"):
-        if not C[i, chosen].any():
+    for i in np.argsort(np.count_nonzero(C_abs, axis=1), kind="stable"):
+        if not C_abs[i, chosen].any():
             chosen.append(i)
     return len(chosen)
 
 
-def _local_solve(C, n_star, rng, triangular):
+def _local_solve(C_abs, n_star, rng, triangular):
     """One local solve of (13) from a random start.
 
     A = X^2 / (column sums of X^2) is nonnegative with unit column sums for any X, so the problem
     has no constraints.
     """
-    shape = (n_star, len(C))
+    shape = (n_star, len(C_abs))
 
     def objective(x):
         X = x.reshape(shape)
         total = np.sum(X**2, axis=0)
         A = X**2 / total
-        E = A.T @ A - C
+        E = A.T @ A - C_abs
         np.fill_diagonal(E, 0)
         G = 2 * A @ E                                               # gradient in A
         gradient = 2 * X / total * (G - np.sum(G * A, axis=0))      # chain rule to X
@@ -137,17 +140,17 @@ def _local_solve(C, n_star, rng, triangular):
     return A / A.sum(axis=0)
 
 
-def _max_error(A, C):
-    E = A.T @ A - C
+def _max_error(A, C_abs):
+    E = A.T @ A - C_abs
     np.fill_diagonal(E, 0)
     return np.abs(E).max()
 
 
-def _drop_tiny_entries(A, C, tol):
+def _drop_tiny_entries(A, C_abs, tol):
     """Set negligible weights to exactly 0 where C still matches, so they add no copula terms."""
     for threshold in (1e-2, 1e-3, 1e-4, 1e-5, 1e-6):
         B = np.where(A < threshold, 0, A)
         B /= B.sum(axis=0)
-        if _max_error(B, C) <= tol:
+        if _max_error(B, C_abs) <= tol:
             return B
     return A
