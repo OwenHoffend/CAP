@@ -93,6 +93,29 @@ def test_conversion_does_not_change_its_input():
     np.testing.assert_array_equal(p, [1, .4, .7, .35])
 
 
+def test_vectors_of_many_samples_equal_one_sample_at_a_time():
+    P = np.random.default_rng(0).random((2, 5, 3))
+    c = cap.FHCopula([1, -1, 1], [[1, .4, .3], [0, .6, .3], [0, 0, .4]])
+    mv = cap.mv_from_copula(c, P)
+    dv = cap.mv_to_dv(mv)
+    assert mv.shape == dv.shape == (2, 5, 8)
+    for i in np.ndindex(2, 5):
+        np.testing.assert_allclose(mv[i], cap.mv_from_copula(c, P[i]), atol=1e-15)
+        np.testing.assert_allclose(dv[i], cap.mv_to_dv(mv[i]), atol=1e-15)
+    np.testing.assert_allclose(cap.dv_to_mv(dv), mv, atol=1e-15)
+
+
+def test_a_column_vector_is_not_one_vector_per_row():
+    with pytest.raises(ValueError, match="shape"):
+        cap.mv_to_dv(np.ones((4, 1)))
+
+
+@pytest.mark.parametrize("mv_method", ["copula", "by_rns"])
+def test_analyze_takes_one_sample(mv_method):
+    with pytest.raises(ValueError, match="vector"):
+        cap.analyze(AND, np.full((4, 2), .5), model=([1, 1], np.eye(2)), mv_method=mv_method)
+
+
 @pytest.mark.parametrize("f", [lambda x, y: x + y, lambda x, y: ~(x & y),
                                lambda x, y: (x, y) if x else x])
 def test_invalid_circuit_functions_are_rejected(f):

@@ -2,6 +2,8 @@
 
 Entry q of an MV is the probability that every SN with q_j = 1 is 1. Entry q of a DV is the
 probability of the exact pattern q. Both use counting order with X1 as the most significant bit.
+
+The conversions also accept an array with one vector per row (any number of leading axes).
 """
 import numpy as np
 
@@ -17,11 +19,11 @@ def num_bits(size, what="vector length"):
 def _apply_per_input(vector, sign):
     """Apply [[1, sign], [0, 1]] to every axis: the n sparse factors of (35)."""
     out = np.array(vector, dtype=float)
-    if out.ndim != 1:
-        raise ValueError(f"expected a vector, got an array of shape {out.shape}")
-    n = num_bits(out.size)
+    if out.ndim == 0 or (out.ndim > 1 and out.shape[-1] == 1):
+        raise ValueError(f"expected a vector, or one vector per row, got shape {out.shape}")
+    n = num_bits(out.shape[-1])
     for j in range(n):
-        view = out.reshape(2**j, 2, -1)     # the middle axis is bit j, counting from X1
+        view = out.reshape(-1, 2, 2**(n - 1 - j))   # the middle axis is bit j, counting from X1
         view[:, 0] += sign * view[:, 1]
     return out
 

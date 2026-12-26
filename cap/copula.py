@@ -91,9 +91,10 @@ class FHCopula:
 def mv_from_copula(copula, P):
     """Input MV, (19): entry q is the copula at P_j where q_j = 1 and at 1 where q_j = 0.
 
-    copula: a callable that takes an array of shape (2^n, n) and returns 2^n values.
+    copula: a callable that takes an array of shape (..., n) and returns one value per point.
+    P: n probabilities, or an array of shape (..., n), which gives one MV per point.
     """
     P = np.asarray(P, dtype=float)
-    if P.ndim != 1 or P.size == 0:
-        raise ValueError(f"P must be a nonempty vector, got shape {P.shape}")
-    return copula(np.where(input_patterns(P.size), P, 1.0))
+    if P.ndim == 0 or P.size == 0:
+        raise ValueError(f"P must be a nonempty vector, or one vector per row, got shape {P.shape}")
+    return copula(np.where(input_patterns(P.shape[-1]), P[..., None, :], 1.0))

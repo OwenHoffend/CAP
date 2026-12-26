@@ -51,6 +51,21 @@ def test_mac_relu_equals_the_unpartitioned_circuit():
         assert c == pytest.approx(full.C_out[0, 1], abs=1e-10)
 
 
+@pytest.mark.parametrize("run, entries", [
+    (lambda: circuits.sobel(np.full((3, 9), .4)), 24),
+    (lambda: circuits.mac_relu(np.full((3, 128), .4), np.full((3, 128), .7)), 1024),
+])
+def test_input_mv_entries_per_sample_table_5(monkeypatch, run, entries):
+    sizes = []
+    def counted(copula, P):
+        mv = cap.mv_from_copula(copula, P)
+        sizes.append(mv.size)
+        return mv
+    monkeypatch.setattr(circuits, "mv_from_copula", counted)
+    run()
+    assert sum(sizes) == 3 * entries
+
+
 def test_sobel_target_eq_30():
     x1, x2, x3, x4, _, x6, x7, x8, x9 = x = np.random.default_rng(2).random(9)
     expected = (abs((x1 + 2*x2 + x3) - (x7 + 2*x8 + x9)) + abs((x1 + 2*x4 + x7) - (x3 + 2*x6 + x9))) / 8

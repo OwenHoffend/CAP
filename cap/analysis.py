@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from cap.copula import FHCopula, check_sng_model, mv_from_copula
+from cap.copula import FHCopula, check_probabilities, check_sng_model, mv_from_copula
 from cap.fast_mv import mv_by_rns
 from cap.ptm import check_ptm
 from cap.scc import scc_matrix
@@ -38,6 +38,9 @@ def analyze(ptm, P, C_in=None, model=None, mv_method="copula"):
     if (C_in is None) == (model is None):
         raise ValueError("give exactly one of C_in and model")
     ptm, n, m = check_ptm(ptm)          # before the solver, which can be slow
+    P = check_probabilities(P, n)
+    if P.ndim != 1:
+        raise ValueError(f"P must be a vector, got shape {P.shape}")
     if C_in is not None:
         model = solve_sng_model(C_in)
     s, A = check_sng_model(*model)

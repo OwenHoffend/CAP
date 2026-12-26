@@ -60,6 +60,7 @@ paper's method unless called with `mv_method="by_rns"`.
 
 Never build Q. Reshape the vector to n axes of length 2. For each axis, Q^-1 subtracts the
 "bit = 1" half from the "bit = 0" half, and Q adds it (Appendix). This costs n 2^(n-1) operations.
+`mv_from_copula`, `mv_to_dv` and `dv_to_mv` also accept one row per sample.
 
 **(e) Outputs.** P_Z and the pairwise probabilities are entries of p_out; (3) gives C_out.
 `analyze(ptm, P, C_in=None, model=None, mv_method="copula")` returns `P_out`, `C_out`, `p_out` and `model`.
@@ -77,6 +78,10 @@ separately. The groups may overlap. The user supplies the groups; the code does 
 - Sobel, (34): six two-input groups replace one 8-input copula. The kernel ignores pixel X5.
 - MAC-ReLU: groups {W_i, X_i, R}. R = 0.5 shares its RNS with the X inputs, so SCC(R, X_i) = 1
   and SCC(R, W_i) = 0.
+- Each group gets its own copula, input MV and DV; every gate after that, MUXes included, is a PTM.
+  A MUX PTM needs the joint DV of two groups. Its output does not depend on their joint probability
+  (CI), so the code uses the product of the group DVs (given R, for MAC-ReLU). The input MVs have 24
+  and 8k entries per sample (Table V).
 - (15) applies to primary inputs only. Joint probabilities of internal signals must be computed
   through the circuit, never by calling the copula on internal probabilities.
 
