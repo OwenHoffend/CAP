@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 import cap
+from cap.sng_model import _drop_tiny_entries, _refined
 
 
 def implied_C(s, A):
@@ -67,3 +68,50 @@ def test_analyze_returns_the_model_it_used():
     r = cap.analyze(ptm, [.3, .8, .6], C_in=C)
     np.testing.assert_allclose(r.C_out, C, atol=1e-5)
     np.testing.assert_array_equal(cap.analyze(ptm, [.3, .8, .6], model=r.model).p_out, r.p_out)
+
+
+def max_error(s, A, C):
+    return np.abs(implied_C(s, A) - C).max()
+
+
+def test_refinement_reaches_a_much_smaller_error():
+    """On by default; refine=False gives the plain solution of (13), within tol = 1e-6."""
+    rng = np.random.default_rng(4)
+    refined, plain = [], []
+    for _ in range(6):
+        n = rng.integers(3, 6)
+        s, A = rng.choice([-1, 1], n), rng.dirichlet(np.ones(n) * .5, n).T
+        C = implied_C(s, A)
+        (s1, A1), (s2, A2) = cap.solve_sng_model(C), cap.solve_sng_model(C, refine=False)
+        np.testing.assert_array_equal(s1, s2)
+        np.testing.assert_allclose(A1.sum(axis=0), 1)
+        assert A1.shape == A2.shape and np.count_nonzero(A1) <= np.count_nonzero(A2)
+        refined.append(max_error(s1, A1, C))
+        plain.append(max_error(s2, A2, C))
+    assert max(refined) <= 1e-12
+    assert 1e-12 < max(plain) <= 1e-6
+
+
+def test_refined_model_of_fig_5_reproduces_eq_17():
+    a, b, c = P = [.3, .8, .6]
+    r = cap.analyze(cap.ptm_from_function(lambda x, y, z: x & y & z, 3), P,
+                    C_in=[[1, -.4, .3], [-.4, 1, -.3], [.3, -.3, 1]])
+    W = lambda x, y: max(x + y - 1, 0)
+    expected = (.12 * W(b, min(a, c)) + .28 * W(a, b) * c + .18 * min(a, c) * b
+                + .18 * W(b, c) * a + .24 * a * b * c)
+    assert r.P_out[0] == pytest.approx(expected, abs=1e-12)
+
+
+def test_refinement_restores_a_dropped_entry_that_is_needed():
+    """Dropping the 4e-7 entries gives SCC 1, within tol; the target needs them back."""
+    e = 4e-7
+    A = np.array([[1 - e, 1 - e], [e, 0], [0, e]])
+    C = implied_C(np.ones(2), A)
+    np.testing.assert_array_equal(_drop_tiny_entries(A, C, 1e-6)[0], [1, 1])
+    np.testing.assert_allclose(_refined(A, C, 1e-6), A, rtol=1e-6)
+
+
+def test_refinement_does_not_accept_a_matrix_that_is_not_ld():
+    for refine in (True, False):
+        with pytest.raises(ValueError):
+            cap.solve_sng_model([[1, .7, .7], [.7, 1, 0], [.7, 0, 1]], refine=refine)

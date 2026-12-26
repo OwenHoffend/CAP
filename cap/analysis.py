@@ -26,7 +26,8 @@ def analyze(ptm, P, C_in=None, model=None, mv_method="copula"):
     ptm: 2^n x 2^m PTM. P: the n input probabilities. Give exactly one of C_in, the target input
     SCC matrix, or model, an SNG model (s, A). C_in is passed to `solve_sng_model`, which raises
     ValueError if it finds no model. The result holds for the model it returns; other models can
-    match the same C_in and give a different P_out.
+    match the same C_in and give a different P_out. For other solver options, call
+    `solve_sng_model` and pass its result as model.
 
     mv_method selects how the input MV is built. Both give the same MV.
       "copula": the paper's method, (15) and (19), with `FHCopula` and `mv_from_copula`.

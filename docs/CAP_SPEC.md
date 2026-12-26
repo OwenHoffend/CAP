@@ -25,7 +25,7 @@ Inputs: PTM **M_f**, probabilities P_X, and either a target matrix **C_in** or a
 $$SCC = \begin{cases}\dfrac{P_{XY}-P_XP_Y}{\min(P_X,P_Y)-P_XP_Y} & P_{XY}>P_XP_Y\\[2ex]
 \dfrac{P_{XY}-P_XP_Y}{P_XP_Y-\max(P_X+P_Y-1,0)} & \text{otherwise}\end{cases}$$
 
-**(a) SNG model, (12) and (13).** `solve_sng_model(C)` returns `(s, A)` or raises `ValueError`.
+**(a) SNG model, (12) and (13).** `solve_sng_model(C, refine=True)` returns `(s, A)` or raises `ValueError`.
 
 - Signs: walk each connected component of the graph of nonzero entries, setting
   s_j = s_i sign(C_ij). A contradiction means C is not LD.
@@ -35,6 +35,8 @@ $$SCC = \begin{cases}\dfrac{P_{XY}-P_XP_Y}{\min(P_X,P_Y)-P_XP_Y} & P_{XY}>P_XP_Y
   sum, which removes every constraint; use L-BFGS-B with the analytic gradient; solve each
   connected component separately; and increase n* from a lower bound until every SCC is within
   1e-6. The bound is the size of a set of mutually uncorrelated SNs.
+- Not in the paper: `refine=True` (the default) then solves |C_ij| = sum_k A_ki A_kj by least squares
+  over the nonzero entries of A, which normally brings every SCC within 1e-12.
 - A is not unique, and different solutions can give different copulas and different P_Z. Always
   return the model that was used.
 

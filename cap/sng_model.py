@@ -1,18 +1,26 @@
 """Finding an SNG model (s, A) for a target SCC matrix, block (a) of CAP, Section II-B."""
 import numpy as np
-from scipy.optimize import minimize
+from scipy.optimize import least_squares, minimize
 
 TRIANGULAR_STARTS = 10      # tried first: SN j uses only the first j RNSs, as in Fig. 5
 GENERAL_STARTS = 30
 PATIENCE = 3                # give up after this many extra RNSs that do not reduce the error
+DROP_THRESHOLDS = (1e-2, 1e-3, 1e-4, 1e-5, 1e-6)
+REFINED_TOL = 1e-12         # SCC error that the refinement aims for
+ROUNDING = 1e-14            # refined entries of A below this are set to 0
 
 
-def solve_sng_model(C, tol=1e-6, rng=None):
+def solve_sng_model(C, tol=1e-6, rng=None, refine=True):
     """Find an SNG model (s, A) whose SCC matrix (12) matches C, by solving (13).
 
     C: n x n target SCC matrix. tol: largest error allowed in any SCC; entries of C within tol
     of 0 count as 0. rng: numpy Generator for the random starts, by default a fixed seed, so
     repeated calls return the same model.
+
+    refine: after a model within tol is found, reduce its SCC error further, normally below 1e-12.
+    This step is not in the paper; refine=False leaves it out. It does not affect which matrices
+    are accepted. With SCCs very close to 1 or -1 (such as 0.9999) the error can stay above 1e-12,
+    but it is never larger than without the refinement.
 
     Returns s (n signs) and A (n* x n: row = RNS, column = SN). A is not unique: other models can
     match C and give different output probabilities, so keep the one that was used.
@@ -30,7 +38,7 @@ def solve_sng_model(C, tol=1e-6, rng=None):
 
     # SNs in different components are uncorrelated and cannot share an RNS, so each component is
     # solved separately and gets its own RNSs.
-    blocks = [_solve_component(np.abs(C[np.ix_(c, c)]), c, tol, rng) for c in components]
+    blocks = [_solve_component(np.abs(C[np.ix_(c, c)]), c, tol, rng, refine) for c in components]
     A = np.zeros((sum(len(block) for block in blocks), len(C)))
     row = 0
     for component, block in zip(components, blocks):
@@ -76,7 +84,7 @@ def _signs_and_components(C):
     return s, components
 
 
-def _solve_component(C_abs, component, tol, rng):
+def _solve_component(C_abs, component, tol, rng, refine):
     """Magnitudes A for one component, trying n* upward from a lower bound.
 
     C_abs holds |C_ij|, which equals the target s_i s_j C_ij of (13) because s_i s_j = sign(C_ij).
@@ -93,7 +101,7 @@ def _solve_component(C_abs, component, tol, rng):
             A = _local_solve(C_abs, n_star, rng, triangular=start < TRIANGULAR_STARTS)
             error = _max_error(A, C_abs)
             if error <= tol:
-                return _drop_tiny_entries(A, C_abs, tol)
+                return _refined(A, C_abs, tol) if refine else _drop_tiny_entries(A, C_abs, tol)
             best_error = min(best_error, error)
             if n_star == 1:                 # A is all ones, so there is nothing else to try
                 break
@@ -148,9 +156,51 @@ def _max_error(A, C_abs):
 
 def _drop_tiny_entries(A, C_abs, tol):
     """Set negligible weights to exactly 0 where C still matches, so they add no copula terms."""
-    for threshold in (1e-2, 1e-3, 1e-4, 1e-5, 1e-6):
+    return next(_sparser_versions(A, C_abs, tol))
+
+
+def _sparser_versions(A, C_abs, tol):
+    """A with its small entries set to 0, sparsest first, where C still matches; then A itself."""
+    for threshold in DROP_THRESHOLDS:
         B = np.where(A < threshold, 0, A)
         B /= B.sum(axis=0)
         if _max_error(B, C_abs) <= tol:
+            yield B
+    yield A
+
+
+def _refined(A, C_abs, tol):
+    """Reduce the SCC error of A, starting from its sparsest version. Not in the paper.
+
+    If a version does not reach REFINED_TOL, an entry that was set to 0 may be needed, so try the
+    next version, which has fewer zeros. If none does, keep the sparsest one.
+    """
+    sparsest = None
+    for B in _sparser_versions(A, C_abs, tol):
+        B = min(B, _least_squares(B, C_abs), key=lambda version: _max_error(version, C_abs))
+        if _max_error(B, C_abs) <= REFINED_TOL:
             return B
-    return A
+        if sparsest is None:
+            sparsest = B
+    return sparsest
+
+
+def _least_squares(A, C_abs):
+    """Solve A^T A = |C| for i < j from the start A, changing only its nonzero entries."""
+    nonzero, pairs = A > 0, np.triu_indices(len(C_abs), 1)
+    if pairs[0].size == 0:
+        return A
+
+    def to_A(x):                            # unit column sums for any x, as in _local_solve
+        X = np.zeros(A.shape)
+        X[nonzero] = x**2
+        return X / X.sum(axis=0)
+
+    def residuals(x):
+        B = to_A(x)
+        return (B.T @ B - C_abs)[pairs]
+
+    x = least_squares(residuals, np.sqrt(A[nonzero]), xtol=1e-15, ftol=1e-15, gtol=1e-15).x
+    A = to_A(x)
+    A[A < ROUNDING] = 0
+    return A / A.sum(axis=0)
