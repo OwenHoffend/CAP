@@ -25,7 +25,7 @@ def test_unusable_matrices_are_rejected_with_the_reason(C, reason):
     with pytest.raises(ValueError, match=reason):
         cap.solve_sng_model(C)
     with pytest.raises(ValueError, match=reason):                       # analyze must not fall back
-        cap.analyze(np.ones((2**len(C), 1)), np.full(len(C), .5), C_in=C)
+        cap.analyze(np.full((2**len(C), 2), .5), np.full(len(C), .5), C_in=C)
 
 
 def test_single_sn():

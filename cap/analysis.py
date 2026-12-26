@@ -36,9 +36,9 @@ def analyze(ptm, P, C_in=None, model=None, mv_method="copula"):
         raise ValueError(f'mv_method must be "copula" or "by_rns", got {mv_method!r}')
     if (C_in is None) == (model is None):
         raise ValueError("give exactly one of C_in and model")
+    ptm, n, m = check_ptm(ptm)          # before the solver, which can be slow
     if C_in is not None:
         model = solve_sng_model(C_in)
-    ptm, n, m = check_ptm(ptm)
     s, A = check_sng_model(*model)
     if s.size != n:
         raise ValueError(f"the PTM has {n} inputs but the SNG model has {s.size} SNs")

@@ -42,6 +42,8 @@ def check_ptm(ptm):
     if ptm.ndim != 2:
         raise ValueError(f"a PTM must be a matrix, got shape {ptm.shape}")
     n, m = num_bits(ptm.shape[0], "PTM row count"), num_bits(ptm.shape[1], "PTM column count")
+    if m == 0:
+        raise ValueError("a PTM needs at least 2 columns (2^m for m outputs), got 1")
     if not (ptm >= 0).all() or not np.allclose(ptm.sum(axis=1), 1, rtol=0, atol=SUM_TOL):
         raise ValueError("each row of a PTM must be nonnegative and sum to 1")
     return ptm, n, m

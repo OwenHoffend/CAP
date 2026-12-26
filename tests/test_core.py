@@ -114,3 +114,16 @@ def test_analyze_needs_exactly_one_input_model():
 def test_analyze_rejects_a_matrix_that_is_not_a_ptm():
     with pytest.raises(ValueError):
         cap.analyze(AND * .5, [.5, .5], model=([1, 1], np.eye(2)))
+
+
+def test_a_ptm_without_outputs_is_rejected():
+    with pytest.raises(ValueError, match="at least 2 columns"):
+        cap.analyze(np.ones((4, 1)), [.5, .5], model=([1, 1], np.eye(2)))
+
+
+def test_analyze_checks_the_ptm_before_solving(monkeypatch):
+    def fail(*args):
+        raise AssertionError("the solver ran first")
+    monkeypatch.setattr("cap.analysis.solve_sng_model", fail)
+    with pytest.raises(ValueError, match="PTM"):
+        cap.analyze(AND * .5, [.5, .5], C_in=np.eye(2))
