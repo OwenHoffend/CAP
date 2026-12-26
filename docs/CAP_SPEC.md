@@ -49,6 +49,10 @@ zero weight, and merge assignments that group the SNs the same way.
 **(c) Input MV, (19).** `mv_from_copula(copula, P)`: entry q evaluates the copula with P_j where
 q_j = 1 and 1 where q_j = 0.
 
+Not in the paper: `mv_by_rns(s, A, P)` gives the same MV without listing the assignments, by adding
+one RNS at a time. It costs O(n* 3^n) for any T, so use it when A is dense. `analyze` uses the
+paper's method unless called with `mv_method="by_rns"`.
+
 **(d) Transform, (26).** p_out = Q_m M_f^T Q_n^-1 p_in. `mv_to_dv`, `dv_to_mv`,
 `ptm_from_function(f, n)`
 
@@ -56,7 +60,7 @@ Never build Q. Reshape the vector to n axes of length 2. For each axis, Q^-1 sub
 "bit = 1" half from the "bit = 0" half, and Q adds it (Appendix). This costs n 2^(n-1) operations.
 
 **(e) Outputs.** P_Z and the pairwise probabilities are entries of p_out; (3) gives C_out.
-`analyze(ptm, P, C_in=None, model=None)` returns `P_out`, `C_out`, `p_out` and `model`.
+`analyze(ptm, P, C_in=None, model=None, mv_method="copula")` returns `P_out`, `C_out`, `p_out` and `model`.
 
 ## Constant and select inputs
 

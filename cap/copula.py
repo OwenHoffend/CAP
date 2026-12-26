@@ -6,6 +6,37 @@ import numpy as np
 SUM_TOL = 1e-9
 
 
+def check_sng_model(s, A):
+    """Return (s, A) as new float arrays, or raise ValueError if they are not an SNG model."""
+    s, A = np.array(s, dtype=float), np.array(A, dtype=float)
+    if s.ndim != 1 or s.size == 0 or not np.isin(s, (-1, 1)).all():
+        raise ValueError("s must be a nonempty vector of 1 and -1")
+    if A.ndim != 2 or A.shape[1] != s.size:
+        raise ValueError(f"A must be n* x n with one column per SN (n = {s.size}), "
+                         f"got shape {A.shape}")
+    if not (A >= 0).all():
+        raise ValueError("A has a negative or NaN entry")
+    if not np.allclose(A.sum(axis=0), 1, rtol=0, atol=SUM_TOL):
+        raise ValueError(f"the columns of A must sum to 1, got {A.sum(axis=0)} "
+                         "(rows are RNSs, columns are SNs)")
+    return s, A
+
+
+def check_probabilities(P, n):
+    """Return P as a float array of shape (..., n), or raise ValueError."""
+    P = np.asarray(P, dtype=float)
+    if P.ndim == 0 or P.shape[-1] != n:
+        raise ValueError(f"expected {n} probabilities, got shape {P.shape}")
+    if not ((P >= 0) & (P <= 1)).all():
+        raise ValueError("P has an entry outside [0, 1]")
+    return P
+
+
+def input_patterns(n):
+    """All 2^n patterns q as a boolean matrix, in counting order. Column 0 is X1."""
+    return ((np.arange(2**n)[:, None] >> np.arange(n - 1, -1, -1)) & 1).astype(bool)
+
+
 class FHCopula:
     """Copula of the SNG model (s, A), (14) to (16).
 
@@ -15,20 +46,13 @@ class FHCopula:
     `terms` lists the integer copulas of (15) as (weight, groups). Each group holds the SNs that
     share one RNS, as (indices with s_j = 1, indices with s_j = -1). Assignments with zero weight
     are skipped, and assignments that group the SNs in the same way are merged.
+
+    Building the copula visits every assignment with nonzero weight, up to (n*)^n of them. For a
+    dense A with about 8 SNs or more, use `cap.mv_by_rns` to get the input MV instead.
     """
 
     def __init__(self, s, A):
-        self.s, self.A = np.array(s, dtype=float), np.array(A, dtype=float)
-        if self.s.ndim != 1 or self.s.size == 0 or not np.isin(self.s, (-1, 1)).all():
-            raise ValueError("s must be a nonempty vector of 1 and -1")
-        if self.A.ndim != 2 or self.A.shape[1] != self.s.size:
-            raise ValueError(f"A must be n* x n with one column per SN (n = {self.s.size}), "
-                             f"got shape {self.A.shape}")
-        if not (self.A >= 0).all():
-            raise ValueError("A has a negative or NaN entry")
-        if not np.allclose(self.A.sum(axis=0), 1, rtol=0, atol=SUM_TOL):
-            raise ValueError(f"the columns of A must sum to 1, got {self.A.sum(axis=0)} "
-                             "(rows are RNSs, columns are SNs)")
+        self.s, self.A = check_sng_model(s, A)
         self.n = self.s.size
         self.terms = self._build_terms()
 
@@ -53,11 +77,7 @@ class FHCopula:
 
         P may also have shape (..., n), which evaluates the copula at each point.
         """
-        P = np.asarray(P, dtype=float)
-        if P.ndim == 0 or P.shape[-1] != self.n:
-            raise ValueError(f"expected {self.n} probabilities, got shape {P.shape}")
-        if not ((P >= 0) & (P <= 1)).all():
-            raise ValueError("P has an entry outside [0, 1]")
+        P = check_probabilities(P, self.n)
         total = np.zeros(P.shape[:-1])
         for weight, groups in self.terms:
             value = np.full(P.shape[:-1], weight)
@@ -76,6 +96,4 @@ def mv_from_copula(copula, P):
     P = np.asarray(P, dtype=float)
     if P.ndim != 1 or P.size == 0:
         raise ValueError(f"P must be a nonempty vector, got shape {P.shape}")
-    n = P.size
-    q = (np.arange(2**n)[:, None] >> np.arange(n - 1, -1, -1)) & 1      # column 0 is X1
-    return copula(np.where(q == 1, P, 1.0))
+    return copula(np.where(input_patterns(P.size), P, 1.0))
