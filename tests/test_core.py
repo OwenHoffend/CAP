@@ -105,15 +105,35 @@ def test_vectors_of_many_samples_equal_one_sample_at_a_time():
     np.testing.assert_allclose(cap.dv_to_mv(dv), mv, atol=1e-15)
 
 
+def test_conversion_does_not_depend_on_the_memory_layout():
+    v = np.random.default_rng(1).random((4, 8))
+    for convert in (cap.mv_to_dv, cap.dv_to_mv):
+        expected = [convert(row) for row in v]
+        for layout in (np.asfortranarray(v), v.T.copy().T, v[:, ::-1].copy()[:, ::-1]):
+            np.testing.assert_allclose(convert(layout), expected, atol=1e-15)
+
+
 def test_a_column_vector_is_not_one_vector_per_row():
     with pytest.raises(ValueError, match="shape"):
         cap.mv_to_dv(np.ones((4, 1)))
 
 
-@pytest.mark.parametrize("mv_method", ["copula", "by_rns"])
-def test_analyze_takes_one_sample(mv_method):
+def test_analyze_many_points_equals_one_point_at_a_time():
+    ptm = cap.ptm_from_function(lambda a, b, c: ((a ^ b) & c, a | c), 3)
+    model = [1, -1, 1], [[1, .4, .3], [0, .6, .3], [0, 0, .4]]
+    P = np.random.default_rng(0).random((2, 5, 3))
+    r = cap.analyze(ptm, P, model=model)
+    assert (r.P_out.shape, r.C_out.shape, r.p_out.shape) == ((2, 5, 2), (2, 5, 2, 2), (2, 5, 4))
+    for i in np.ndindex(2, 5):
+        one = cap.analyze(ptm, P[i], model=model)
+        np.testing.assert_allclose(r.p_out[i], one.p_out, atol=1e-15)
+        np.testing.assert_allclose(r.P_out[i], one.P_out, atol=1e-15)
+        np.testing.assert_allclose(r.C_out[i], one.C_out, atol=1e-12)
+
+
+def test_by_rns_takes_one_point():
     with pytest.raises(ValueError, match="vector"):
-        cap.analyze(AND, np.full((4, 2), .5), model=([1, 1], np.eye(2)), mv_method=mv_method)
+        cap.analyze(AND, np.full((4, 2), .5), model=([1, 1], np.eye(2)), mv_method="by_rns")
 
 
 @pytest.mark.parametrize("f", [lambda x, y: x + y, lambda x, y: ~(x & y),

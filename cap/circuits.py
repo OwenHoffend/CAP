@@ -1,23 +1,17 @@
 """The combinational case studies, Section III-A and III-B, with the partitions of Section IV-A.
 
 Each circuit is analyzed for many input samples at once, one row per sample. All values are
-unipolar probabilities.
-
-Each group of primary inputs gets its own copula (15), input MV (19) and DV (23). Every gate after that
-is a PTM applied to a DV, (26). MUX select inputs have probability 0.5 and are uncorrelated with each
-other and with all other inputs, so they are averaged out of the MUX PTMs.
-
-A MUX PTM needs the joint DV of its two data inputs, which come from different groups. The output does
-not depend on their joint probability (CI, Definition 1), so any joint DV with the right group DVs gives
-the same output. The code uses the one where the groups are independent. It is not the joint DV of the
-real circuit, where groups can share an RNS. The copula is evaluated on primary inputs only.
+unipolar probabilities. The circuits are written gate by gate and analyzed
+with `cap.analyze`. MUX select inputs have probability 0.5 and are uncorrelated with each other and with all
+other inputs.
 """
+from functools import lru_cache
+
 import numpy as np
 
-from cap.copula import FHCopula, check_probabilities, mv_from_copula
-from cap.ptm import average_out_input, ptm_from_function
-from cap.scc import scc
-from cap.vectors import dv_to_mv, mv_to_dv
+from cap.analysis import analyze
+from cap.copula import check_probabilities
+from cap.partition import group_ptms
 
 P_R = 0.5       # the constant ReLU input R, which is 0 in bipolar encoding
 
@@ -27,44 +21,43 @@ def _mux(a, b, s):
     return (a & (1 ^ s)) | (b & s)
 
 
-# Sobel, Fig. 7(a). Each group holds two pixels that share an RNS.
-SOBEL_COPULA = FHCopula([1, 1], [[1, 1]])
-XOR_PTM = ptm_from_function(lambda a, b: a ^ b, 2)
-MUX_PTM = average_out_input(ptm_from_function(_mux, 3), 2, 0.5)
-# The two MUXes in the same position of the W1 and W2 trees (or W3 and W4), which share a select.
-# Inputs: a1, a2 from one group and b1, b2 from another.
-MUX_PAIR_PTM = average_out_input(
-    ptm_from_function(lambda a1, a2, b1, b2, s: (_mux(a1, b1, s), _mux(a2, b2, s)), 5), 4, 0.5)
-
-# MAC-ReLU, Fig. 8. Each group holds W_i, X_i, R. R shares the RNS of the X inputs.
-MAC_COPULA = FHCopula([1, 1, 1], [[1, 0, 0], [0, 1, 1]])
-XNOR_PTM = ptm_from_function(lambda w, x, r: (1 ^ w ^ x, r), 3)
-MUX_R_PTM = average_out_input(ptm_from_function(lambda a, b, r, s: (_mux(a, b, s), r), 4), 3, 0.5)
-OR_PTM = ptm_from_function(lambda z, r: z | r, 2)
+def sobel_layer_1_top(x1, x2, x3, x7, x8, x9, s1, s2):
+    """W1 and W2 of Fig. 7(a). Layer 1 bottom is the same circuit with other pixels."""
+    return _mux(_mux(x1, x3, s1), x2, s2), _mux(_mux(x7, x9, s1), x8, s2)
 
 
-def _input_dv(copula, P):
-    """Input DV of one group, Q_n^-1 p_in, (19) and (23). The last axis of P is the inputs."""
-    return mv_to_dv(mv_from_copula(copula, P))
+def sobel_circuit(x1, x2, x3, x4, x6, x7, x8, x9, s1, s2, s3):
+    """F of Fig. 7(a). The circuit does not use the center pixel X5."""
+    w1, w2 = sobel_layer_1_top(x1, x2, x3, x7, x8, x9, s1, s2)
+    w3, w4 = sobel_layer_1_top(x1, x4, x7, x3, x6, x9, s1, s2)
+    return _mux(w1 ^ w2, w3 ^ w4, s3)
 
 
-def _independent(v_a, v_b):
-    """Joint DV of two disjoint groups of signals, taken as independent. Use only before a CI gate."""
-    return (v_a[..., :, None] * v_b[..., None, :]).reshape(*v_a.shape[:-1], -1)
+# Section IV-A, Example 1, as input numbers of the two circuits above.
+SOBEL_GROUPS = ((0, 5), (1, 6), (2, 7), (0, 2), (3, 4), (5, 7))     # X1X7 X2X8 X3X9 X1X3 X4X6 X7X9
+SOBEL_TOP_GROUPS = ((0, 3), (1, 4), (2, 5))                         # X1X7 X2X8 X3X9
+SOBEL_PTMS = group_ptms(sobel_circuit, 8, SOBEL_GROUPS, selects=3)
+SOBEL_TOP_PTMS = group_ptms(sobel_layer_1_top, 6, SOBEL_TOP_GROUPS, selects=2)
 
 
-def _independent_given_r(v_a, v_b):
-    """Joint DV of (A, B, R) from the DVs of (A, R) and (B, R): both groups contain R, so A and B are
-    taken as independent for each value of R. Use only before a gate that is CI for A and B."""
-    v_a, v_b = (v.reshape(*v.shape[:-1], 2, 2) for v in (v_a, v_b))
-    joint = v_a[..., :, None, :] * v_b[..., None, :, :] / np.array([1 - P_R, P_R])
-    return joint.reshape(*joint.shape[:-3], 8)
+def mac_relu_circuit(*bits):
+    """Z, R and F of Fig. 8. bits: W_1 to W_k, X_1 to X_k, R, then log2(k) selects."""
+    k = next(k for k in (2**i for i in range(len(bits))) if 2 * k + 1 + k.bit_length() - 1 == len(bits))
+    w, x, r, selects = bits[:k], bits[k:2*k], bits[2*k], bits[2*k + 1:]
+    z = [1 ^ a ^ b for a, b in zip(w, x, strict=True)]              # XNOR gates
+    for s in selects:                                               # one level of the MUX tree
+        z = [_mux(a, b, s) for a, b in zip(z[0::2], z[1::2], strict=True)]
+    return z[0], r, z[0] | r
 
 
-def _pair_scc(v):
-    """SCC of the two signals with DV v."""
-    _, p2, p1, p12 = np.moveaxis(dv_to_mv(v), -1, 0)
-    return scc(p1, p2, p12)
+def mac_relu_groups(k):
+    """The groups {W_i, X_i, R} of Section IV-A, Example 2, as input numbers of the circuit above."""
+    return [(i, k + i, 2 * k) for i in range(k)]
+
+
+@lru_cache
+def _mac_relu_ptms(k):
+    return group_ptms(mac_relu_circuit, 2 * k + 1, mac_relu_groups(k), selects=k.bit_length() - 1)
 
 
 def _samples(X, name, n=None):
@@ -84,6 +77,10 @@ def _kernel_sum(a, b, c):
 def sobel(X):
     """Sobel edge detector of Fig. 7(a), from the six two-input groups of Section IV-A, Example 1.
 
+    The SCC comes from a separate analysis of layer 1 top: W1 and W2 cannot be extra outputs of the
+    first analysis, because the output MV would then hold P(W1 = W2 = F = 1), which the groups do not
+    determine.
+
     X: one 3 x 3 window per row, as P_X1 to P_X9 in row order. All X inputs share one RNS, so
     SCC(X_i, X_j) = 1. The circuit does not use the center pixel X5.
 
@@ -91,18 +88,11 @@ def sobel(X):
     """
     X = _samples(X, "X", 9)
 
-    def pixels(a, b):
-        return _input_dv(SOBEL_COPULA, X[:, [a - 1, b - 1]])
-
-    def layer_1(corner_1, middle, corner_2):
-        """DV of (W1, W2) or (W3, W4) from its three groups. The middle group has weight 1/2."""
-        corners = _independent(pixels(*corner_1), pixels(*corner_2)) @ MUX_PAIR_PTM
-        return _independent(corners, pixels(*middle)) @ MUX_PAIR_PTM
-
-    v_top = layer_1((1, 7), (2, 8), (3, 9))                         # (W1, W2)
-    v_bottom = layer_1((1, 3), (4, 6), (7, 9))                      # (W3, W4)
-    v_F = _independent(v_top @ XOR_PTM, v_bottom @ XOR_PTM) @ MUX_PTM
-    return dv_to_mv(v_F)[:, 1], _pair_scc(v_top)
+    model = np.ones(8), np.ones((1, 8))
+    top_model = np.ones(6), np.ones((1, 6))
+    full = analyze(SOBEL_PTMS, X[:, [0, 1, 2, 3, 5, 6, 7, 8]], model=model, groups=SOBEL_GROUPS)
+    top = analyze(SOBEL_TOP_PTMS, X[:, [0, 1, 2, 6, 7, 8]], model=top_model, groups=SOBEL_TOP_GROUPS)
+    return full.P_out[:, 0], top.C_out[:, 0, 1]
 
 
 def sobel_target(X):
@@ -135,12 +125,12 @@ def mac_relu(X, W):
     gate. The SCC is NaN where Z is constant.
     """
     X, W = _mac_inputs(X, W)
-    groups = np.stack([W, X, np.full_like(X, P_R)], axis=-1)        # sample, group, (W_i, X_i, R)
-    v = _input_dv(MAC_COPULA, groups) @ XNOR_PTM                    # DV of (XNOR output, R) per group
-    while v.shape[1] > 1:                                           # one level of the MUX tree
-        v = _independent_given_r(v[:, 0::2], v[:, 1::2]) @ MUX_R_PTM
-    v = v[:, 0]                                                     # DV of (Z, R)
-    return dv_to_mv(v @ OR_PTM)[:, 1], _pair_scc(v)
+    samples, k = X.shape
+    A = np.zeros((2, 2 * k + 1))
+    A[0, :k] = A[1, k:] = 1                                         # RNS of the W inputs, of X and R
+    P = np.hstack([W, X, np.full((samples, 1), P_R)])
+    r = analyze(_mac_relu_ptms(k), P, model=(np.ones(2 * k + 1), A), groups=mac_relu_groups(k))
+    return r.P_out[:, 2], r.C_out[:, 0, 1]                          # outputs Z, R, F
 
 
 def mac_relu_target(X, W):

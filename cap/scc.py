@@ -36,9 +36,10 @@ def scc_matrix(P, P_pair):
     """SCC matrix from the probabilities P and the matrix of pairwise joint probabilities.
 
     P_pair[i, j] is P(X_i = 1, X_j = 1), so its diagonal is P. The row, column and diagonal entry
-    of a constant SN are NaN; see `scc`.
+    of a constant SN are NaN; see `scc`. Both may have the same extra leading axes, which gives one
+    matrix per point.
     """
     P, P_pair = np.asarray(P, dtype=float), np.asarray(P_pair, dtype=float)
-    if P.ndim != 1 or P_pair.shape != (P.size, P.size):
+    if P.ndim == 0 or P_pair.shape != (*P.shape, P.shape[-1]):
         raise ValueError(f"P has shape {P.shape} but P_pair has shape {P_pair.shape}")
-    return scc(P[:, None], P, P_pair)
+    return scc(P[..., :, None], P[..., None, :], P_pair)

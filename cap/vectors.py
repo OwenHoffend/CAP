@@ -17,8 +17,8 @@ def num_bits(size, what="vector length"):
 
 
 def _apply_per_input(vector, sign):
-    """Apply [[1, sign], [0, 1]] to every axis: the n sparse factors of (35)."""
-    out = np.array(vector, dtype=float)
+    """Apply [[1, sign], [0, 1]] to every axis: the n sparse factors of (36)."""
+    out = np.array(vector, dtype=float, order="C")      # row-major, so that reshape gives a view
     if out.ndim == 0 or (out.ndim > 1 and out.shape[-1] == 1):
         raise ValueError(f"expected a vector, or one vector per row, got shape {out.shape}")
     n = num_bits(out.shape[-1])
@@ -29,7 +29,7 @@ def _apply_per_input(vector, sign):
 
 
 def mv_to_dv(p):
-    """DV from an MV: v = Q_n^-1 p, (23), without forming Q_n^-1 (Appendix, (35))."""
+    """DV from an MV: v = Q_n^-1 p, (23), without forming Q_n^-1 (Appendix, (36))."""
     return _apply_per_input(p, -1)
 
 

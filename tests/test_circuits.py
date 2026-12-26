@@ -6,21 +6,16 @@ import cap
 from cap import circuits
 
 
-def mux(a, b, s):
-    return b if s else a
+def sobel_with_layer_1(x1, x2, x3, x4, x6, x7, x8, x9, s1, s2, s3):
+    top = circuits.sobel_layer_1_top(x1, x2, x3, x7, x8, x9, s1, s2)
+    return *top, circuits.sobel_circuit(x1, x2, x3, x4, x6, x7, x8, x9, s1, s2, s3)
 
 
-def sobel_circuit(x1, x2, x3, x4, x6, x7, x8, x9, s1, s2, s3):                  # Fig. 7(a)
-    w1, w2 = mux(mux(x1, x3, s1), x2, s2), mux(mux(x7, x9, s1), x8, s2)
-    w3, w4 = mux(mux(x1, x7, s1), x4, s2), mux(mux(x3, x9, s1), x6, s2)
-    return w1, w2, mux(w1 ^ w2, w3 ^ w4, s3)
-
-
-def mac_relu_circuit(*bits):                                                    # Fig. 8, k = 4
-    x, w, r, s1, s2 = bits[:4], bits[4:8], *bits[8:]
-    v = [1 ^ a ^ b for a, b in zip(x, w)]
-    z = mux(mux(v[0], v[1], s1), mux(v[2], v[3], s1), s2)
-    return z, r, z | r
+def without_selects(ptm, count):
+    """Average out the last `count` inputs."""
+    for _ in range(count):
+        ptm = cap.average_out_input(ptm, cap.vectors.num_bits(len(ptm)) - 1, .5)
+    return ptm
 
 
 def one_rns_per_group(*sizes):
@@ -29,7 +24,7 @@ def one_rns_per_group(*sizes):
 
 
 def test_sobel_equals_the_unpartitioned_circuit():
-    ptm, A = cap.ptm_from_function(sobel_circuit, 11), one_rns_per_group(8, 1, 1, 1)
+    ptm, A = cap.ptm_from_function(sobel_with_layer_1, 11), one_rns_per_group(8, 1, 1, 1)
     X = np.random.default_rng(0).random((8, 9))
     P_F, scc = circuits.sobel(X)
     for x, p, c in zip(X, P_F, scc, strict=True):
@@ -39,31 +34,36 @@ def test_sobel_equals_the_unpartitioned_circuit():
 
 
 def test_mac_relu_equals_the_unpartitioned_circuit():
-    ptm = cap.ptm_from_function(mac_relu_circuit, 11)
+    ptm = cap.ptm_from_function(circuits.mac_relu_circuit, 11)
     A = np.zeros((4, 11))
-    A[0, 4:8] = A[1, [0, 1, 2, 3, 8]] = A[2, 9] = A[3, 10] = 1                  # R is with the X inputs
+    A[0, :4] = A[1, 4:9] = A[2, 9] = A[3, 10] = 1                  # R is with the X inputs
     rng = np.random.default_rng(1)
     X, W = rng.random((2, 8, 4))
     P_F, scc = circuits.mac_relu(X, W)
     for x, w, p, c in zip(X, W, P_F, scc, strict=True):
-        full = cap.analyze(ptm, [*x, *w, .5, .5, .5], model=(np.ones(11), A))
+        full = cap.analyze(ptm, [*w, *x, .5, .5, .5], model=(np.ones(11), A))
         assert p == pytest.approx(full.P_out[2], abs=1e-12)
         assert c == pytest.approx(full.C_out[0, 1], abs=1e-10)
 
 
-@pytest.mark.parametrize("run, entries", [
-    (lambda: circuits.sobel(np.full((3, 9), .4)), 24),
-    (lambda: circuits.mac_relu(np.full((3, 128), .4), np.full((3, 128), .7)), 1024),
-])
-def test_input_mv_entries_per_sample_table_5(monkeypatch, run, entries):
-    sizes = []
-    def counted(copula, P):
-        mv = cap.mv_from_copula(copula, P)
-        sizes.append(mv.size)
-        return mv
-    monkeypatch.setattr(circuits, "mv_from_copula", counted)
-    run()
-    assert sum(sizes) == 3 * entries
+def test_partitions_satisfy_definition_2():
+    sobel = without_selects(cap.ptm_from_function(circuits.sobel_circuit, 11), 3)
+    top = without_selects(cap.ptm_from_function(circuits.sobel_layer_1_top, 8), 2)
+    mac = without_selects(cap.ptm_from_function(circuits.mac_relu_circuit, 11), 2)
+    cap.check_partition(sobel, circuits.SOBEL_GROUPS)
+    cap.check_partition(top, circuits.SOBEL_TOP_GROUPS)
+    cap.check_partition(mac, circuits.mac_relu_groups(4))
+
+
+def test_sobel_layer_1_outputs_need_their_own_analysis():
+    ptm = without_selects(cap.ptm_from_function(sobel_with_layer_1, 11), 3)
+    with pytest.raises(ValueError, match="not all in one group"):
+        cap.check_partition(ptm, circuits.SOBEL_GROUPS)
+
+
+def test_input_mv_entries_table_5():
+    assert sum(len(ptm) for ptm in circuits.SOBEL_PTMS) == 24
+    assert sum(2**len(group) for group in circuits.mac_relu_groups(128)) == 1024
 
 
 def test_sobel_target_eq_30():
