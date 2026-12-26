@@ -20,7 +20,7 @@ The sc_sim2 results are right within its own ordering. Mixing the two orderings 
 Inputs: PTM **M_f**, probabilities P_X, and either a target matrix **C_in** or an SNG model
 (**s**, **A**). Outputs: P_Z and **C_out**.
 
-**SCC, (3).** `scc(px, py, pxy)`
+**SCC, (3).** `scc(px, py, pxy)`, for scalars or arrays
 
 $$SCC = \begin{cases}\dfrac{P_{XY}-P_XP_Y}{\min(P_X,P_Y)-P_XP_Y} & P_{XY}>P_XP_Y\\[2ex]
 \dfrac{P_{XY}-P_XP_Y}{P_XP_Y-\max(P_X+P_Y-1,0)} & \text{otherwise}\end{cases}$$

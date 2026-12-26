@@ -20,6 +20,22 @@ def test_scc_rejects_impossible_probabilities(px, py, pxy):
         cap.scc(px, py, pxy)
 
 
+def test_scc_of_arrays_equals_scc_of_each_entry():
+    rng = np.random.default_rng(0)
+    px, py = rng.random((6, 1)), rng.random(5)
+    px[0], py[0] = 0, 1                                                 # include constants
+    lower, upper = np.maximum(px + py - 1, 0), np.minimum(px, py)
+    pxy = lower + rng.random((6, 5)) * (upper - lower)
+    expected = [[cap.scc(px[i, 0], py[j], pxy[i, j]) for j in range(5)] for i in range(6)]
+    np.testing.assert_array_equal(cap.scc(px, py, pxy), expected)
+    assert isinstance(cap.scc(.5, .5, .3), float)
+
+
+def test_scc_rejects_an_array_with_one_impossible_entry():
+    with pytest.raises(ValueError, match="P_XY = 0.6"):
+        cap.scc([.5, .5], .5, [.3, .6])
+
+
 def test_constant_output_gives_nan_in_its_row_column_and_diagonal():
     ptm = cap.ptm_from_function(lambda x, y: (x, 0, y), 2)
     r = cap.analyze(ptm, [.3, .6], model=([1, 1], [[1, 1]]))
