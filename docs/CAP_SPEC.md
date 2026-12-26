@@ -1,0 +1,98 @@
+# CAP specification
+
+Equation numbers refer to the paper. Names in `code` are the ones `tests/test_paper.py` imports;
+they are a proposal, so rename them if you like, but change the tests with them.
+
+## Conventions
+
+| Topic | This repository (as in the paper) | sc_sim2 |
+|---|---|---|
+| Bit order | X1 is the most significant bit, for inputs and outputs | mixed `lsb='left'` and `lsb='right'`, with different defaults |
+| MV order | counting order: for n = 3, [1, P3, P2, P23, P1, P13, P12, P123] | by subset size: [1, P1, P2, P3, P12, P13, P23, P123] |
+| Q_n | Kronecker power of [[1,1],[0,1]], (24) | same rows, different order |
+| A | n* x n: row = RNS, column = SN, columns sum to 1 | transposed: row = SN, column = RNS |
+| M_f (PTM) | 2^n x 2^m: row = input pattern, column = output pattern | same shape |
+
+The sc_sim2 results are right within its own ordering. Mixing the two orderings is not.
+
+## The procedure
+
+Inputs: PTM **M_f**, probabilities P_X, and either a target matrix **C_in** or an SNG model
+(**s**, **A**). Outputs: P_Z and **C_out**.
+
+**SCC, (3).** `scc(px, py, pxy)`
+
+$$SCC = \begin{cases}\dfrac{P_{XY}-P_XP_Y}{\min(P_X,P_Y)-P_XP_Y} & P_{XY}>P_XP_Y\\[2ex]
+\dfrac{P_{XY}-P_XP_Y}{P_XP_Y-\max(P_X+P_Y-1,0)} & \text{otherwise}\end{cases}$$
+
+**(a) SNG model, (12) and (13).** `solve_sng_model(C)` returns `(s, A)` or raises `ValueError`.
+
+- Signs: walk each connected component of the graph of nonzero entries, setting
+  s_j = s_i sign(C_ij). A contradiction means C is not LD.
+- Magnitudes: find A >= 0 with unit column sums such that |C_ij| = sum_k A_ki A_kj for i != j.
+  The problem is not convex, so use several random starts.
+- What works well: write A as squares divided by their column
+  sum, which removes every constraint; use L-BFGS-B with the analytic gradient; solve each
+  connected component separately; and increase n* from a lower bound until every SCC is within
+  1e-6. The bound is the size of a set of mutually uncorrelated SNs.
+- A is not unique, and different solutions can give different copulas and different P_Z. Always
+  return the model that was used.
+
+**(b) FH copula, (14) to (16).** `FHCopula(s, A)(P)`
+
+$$\mathcal C(P_X)=\sum_\kappa \Big(\prod_j A_{\kappa_j j}\Big)\prod_{i=1}^{n^*}
+W\big(M(\{P_j:\kappa_j=i,s_j=1\}),\,M(\{P_j:\kappa_j=i,s_j=-1\})\big)$$
+
+W(a, b) = max(a + b - 1, 0); M is the minimum, and M of an empty set is 1. Skip assignments with
+zero weight, and merge assignments that group the SNs the same way.
+
+**(c) Input MV, (19).** `mv_from_copula(copula, P)`: entry q evaluates the copula with P_j where
+q_j = 1 and 1 where q_j = 0.
+
+**(d) Transform, (26).** p_out = Q_m M_f^T Q_n^-1 p_in. `mv_to_dv`, `dv_to_mv`,
+`ptm_from_function(f, n)`
+
+Never build Q. Reshape the vector to n axes of length 2. For each axis, Q^-1 subtracts the
+"bit = 1" half from the "bit = 0" half, and Q adds it (Appendix). This costs n 2^(n-1) operations.
+
+**(e) Outputs.** P_Z and the pairwise probabilities are entries of p_out; (3) gives C_out.
+`analyze(ptm, P, C_in=None, model=None)` returns `P_out`, `C_out`, `p_out` and `model`.
+
+## Constant and select inputs
+
+Treat a MUX select or constant input as one more uncorrelated SN, or average it out of the PTM
+first, which halves the PTM for each one removed.
+
+## Partitioning (Section IV)
+
+If the output never depends on the joint probability of two groups of inputs, analyze the groups
+separately. The groups may overlap. The user supplies the groups; the code does not find them.
+
+- Sobel, (34): six two-input groups replace one 8-input copula. The kernel ignores pixel X5.
+- MAC-ReLU: groups {W_i, X_i, R}. R = 0.5 shares its RNS with the X inputs, so SCC(R, X_i) = 1
+  and SCC(R, W_i) = 0.
+- (15) applies to primary inputs only. Joint probabilities of internal signals must be computed
+  through the circuit, never by calling the copula on internal probabilities.
+
+`cap.circuits` provides `sobel(X)` and `mac_relu(X, W)`, each returning (P_F, SCC at the
+correlation-sensitive gate), plus `sobel_target` and `mac_relu_target`. X has one row per sample;
+Sobel columns are X1 to X9 in row order. All values are unipolar probabilities, including for the
+bipolar MAC, where XNOR multiplies and P_F = max(P_Z, 0.5) is the target. The Sobel SCC is
+SCC(W1, W2) only.
+
+## Sequential circuits (Section III-C)
+
+With state-transition matrix T(v_in) and one PTM per state: solve pi = pi T with sum(pi) = 1, then
+use M_seq = sum_i pi_i M_f,i, (33). Assumes inputs independent from cycle to cycle.
+
+- T depends on v_in, so recompute pi and M_seq for every input point.
+- Synchronizer of depth d: s = 2d + 1 states, pi_i proportional to (v01/v10)^(i-1). When
+  v01 = v10 = 0 the state never moves and pi is undefined, but the outputs equal the inputs in
+  every state, so any distribution gives the right answer.
+- `cap.sequential.synchronizer_ptm(depth, v_in)` returns M_seq. Output patterns use the same order
+  as input patterns. At P_X = P_Y = 0.5 and input SCC -1, the output SCC is (2d-1)/(2d+1).
+
+## Cost
+
+O(2^(n+m) + T n 2^n) without partitioning, where T is the number of assignments with nonzero
+weight. T can reach (n*)^n, so keep A sparse.

@@ -1,0 +1,12 @@
+# Unpublished draft and migration notes
+private/
+results/
+CLAUDE.local.md
+
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.venv/
+build/
+dist/

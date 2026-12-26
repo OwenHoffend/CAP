@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cap"
+version = "0.1.0"
+description = "Correlation Analysis Procedure (CAP) for stochastic computing"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["numpy>=2.5.5", "scipy>=1.18.1"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["cap"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
