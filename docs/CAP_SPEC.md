@@ -102,6 +102,8 @@ SCC(W1, W2) only.
 With state-transition matrix T(v_in) and one PTM per state: solve pi = pi T with sum(pi) = 1, then
 use M_seq = sum_i pi_i M_f,i, (33). Assumes inputs independent from cycle to cycle.
 
+- `cap.sequential.steady_state(T)` returns pi for any FSM, or raises `ValueError` if pi is not unique.
+  `sequential_ptm(pi, ptms)` returns M_seq. Pass it to `analyze` like any other PTM.
 - T depends on v_in, so recompute pi and M_seq for every input point.
 - Synchronizer of depth d: s = 2d + 1 states, pi_i proportional to (v01/v10)^(i-1). When
   v01 = v10 = 0 the state never moves and pi is undefined, but the outputs equal the inputs in
