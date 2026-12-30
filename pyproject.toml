@@ -12,9 +12,11 @@ dependencies = ["numpy>=2.5.5", "scipy>=1.18.1"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+experiments = ["matplotlib"]
 
 [tool.setuptools]
 packages = ["cap"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]          # for experiments/, which is not installed

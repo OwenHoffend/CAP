@@ -62,7 +62,7 @@ def test_sobel_layer_1_outputs_need_their_own_analysis():
 
 
 def test_input_mv_entries_table_5():
-    assert sum(len(ptm) for ptm in circuits.SOBEL_PTMS) == 24
+    assert sum(len(ptm) for ptm in circuits.prepare_sobel()[0].ptms) == 24
     assert sum(2**len(group) for group in circuits.mac_relu_groups(128)) == 1024
 
 

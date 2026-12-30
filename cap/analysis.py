@@ -1,5 +1,6 @@
 """The CAP procedure from the input model to the output statistics, Section II."""
 from dataclasses import dataclass
+from functools import partial
 
 import numpy as np
 
@@ -43,38 +44,65 @@ def analyze(ptm, P, C_in=None, model=None, mv_method="copula", groups=None):
     p_out = Q_m sum_i M_i^T Q_ni^-1 p_in^(i), (35). P, C_in and model still describe all
     n inputs. The result is wrong if the circuit does not satisfy Definition 2 for these groups. The
     group PTMs do not show this; `check_partition` tests it on the PTM of a small circuit.
+
+    To call this many times with only P changing, prepare the circuit once with `PreparedCircuit`.
     """
-    if mv_method not in ("copula", "by_rns"):
-        raise ValueError(f'mv_method must be "copula" or "by_rns", got {mv_method!r}')
+    check_probabilities(P, _num_inputs(C_in, model))        # before the solver, which can be slow
+    return PreparedCircuit(ptm, C_in, model, mv_method, groups)(P)
+
+
+class PreparedCircuit:
+    """The part of `analyze` that does not depend on P, done once.
+
+    PreparedCircuit(ptm, C_in, model, mv_method, groups)(P) equals analyze(ptm, P, C_in, model,
+    mv_method, groups). The arguments are described there. This checks the PTMs and the model, solves
+    for the model if C_in is given, lists the copula terms (15) of every group, and finds the
+    marginals that an earlier group already counted.
+    """
+
+    def __init__(self, ptm, C_in=None, model=None, mv_method="copula", groups=None):
+        if mv_method not in ("copula", "by_rns"):
+            raise ValueError(f'mv_method must be "copula" or "by_rns", got {mv_method!r}')
+        self.n = _num_inputs(C_in, model)
+        # Check everything before the solver, which can be slow.
+        if groups is None:
+            ptm, n, self.m = check_ptm(ptm)
+            if n != self.n:
+                raise ValueError(f"the circuit has {n} inputs but the SNG model has {self.n} SNs")
+            ptms, groups = [ptm], [list(range(n))]          # one group with all inputs
+        else:
+            groups = check_groups(groups, self.n)
+            ptms, self.m = _check_group_ptms(ptm, groups)
+        s, A = check_sng_model(*(solve_sng_model(C_in) if model is None else model))
+        s.flags.writeable = A.flags.writeable = False       # every result returns these arrays
+        self.model = s, A
+        self.ptms = [ptm.copy() for ptm in ptms]            # the caller may change the originals
+        self.groups = groups
+        self._new = not_yet_counted(groups)
+        if mv_method == "copula":
+            self._input_mvs = [partial(mv_from_copula, FHCopula(s[g], A[:, g])) for g in groups]
+        else:
+            self._input_mvs = [partial(mv_by_rns, s[g], A[:, g]) for g in groups]
+
+    def __call__(self, P):
+        """The `CAPResult` for the input probabilities P, of shape (..., n)."""
+        P = check_probabilities(P, self.n)
+        v_out = 0
+        for M_i, group, new, input_mv in zip(self.ptms, self.groups, self._new, self._input_mvs,
+                                             strict=True):
+            v_out = v_out + mv_to_dv(np.where(new, input_mv(P[..., group]), 0)) @ M_i
+        p_out = dv_to_mv(v_out)
+        bit = 1 << np.arange(self.m - 1, -1, -1)            # MV index of each P_Z, Z1 first
+        P_out = p_out[..., bit]
+        C_out = scc_matrix(P_out, p_out[..., bit[:, None] | bit])
+        return CAPResult(P_out, C_out, p_out, self.model)
+
+
+def _num_inputs(C_in, model):
+    """n, from whichever of C_in and model is given."""
     if (C_in is None) == (model is None):
         raise ValueError("give exactly one of C_in and model")
-    # Check everything before the solver, which can be slow.
-    if groups is None:
-        ptm, n, m = check_ptm(ptm)
-        ptms, groups = [ptm], [list(range(n))]          # one group with all inputs
-        P = check_probabilities(P, n)
-    else:
-        P = np.asarray(P, dtype=float)
-        n = P.shape[-1] if P.ndim else 0
-        P, groups = check_probabilities(P, n), check_groups(groups, n)
-        ptms, m = _check_group_ptms(ptm, groups)
-    if C_in is not None:
-        model = solve_sng_model(C_in)
-    s, A = check_sng_model(*model)
-    if s.size != n:
-        raise ValueError(f"the circuit has {n} inputs but the SNG model has {s.size} SNs")
-    v_out = 0
-    for M_i, group, new in zip(ptms, groups, not_yet_counted(groups), strict=True):
-        if mv_method == "copula":
-            p_in = mv_from_copula(FHCopula(s[group], A[:, group]), P[..., group])
-        else:
-            p_in = mv_by_rns(s[group], A[:, group], P[..., group])
-        v_out = v_out + mv_to_dv(np.where(new, p_in, 0)) @ M_i
-    p_out = dv_to_mv(v_out)
-    bit = 1 << np.arange(m - 1, -1, -1)             # MV index of each P_Z, Z1 first
-    P_out = p_out[..., bit]
-    C_out = scc_matrix(P_out, p_out[..., bit[:, None] | bit])
-    return CAPResult(P_out, C_out, p_out, (s, A))
+    return len(np.atleast_1d(C_in if model is None else model[0]))
 
 
 def _check_group_ptms(ptms, groups):

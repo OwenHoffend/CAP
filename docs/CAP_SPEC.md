@@ -66,6 +66,10 @@ Never build Q. Reshape the vector to n axes of length 2. For each axis, Q^-1 sub
 `analyze(ptm, P, C_in=None, model=None, mv_method="copula", groups=None)` returns `P_out`, `C_out`,
 `p_out` and `model`. P may have one row per sample. It is the main function, also with partitioning.
 
+`PreparedCircuit(ptm, C_in, model, mv_method, groups)(P)` gives the same result, but does everything that
+does not depend on P once, when it is created. Use it when only P changes between calls. It does not help
+with sequential circuits, where M_seq depends on P.
+
 ## Constant and select inputs
 
 Treat a MUX select or constant input as one more uncorrelated SN, or average it out of the PTM

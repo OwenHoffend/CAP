@@ -2,14 +2,15 @@
 
 Each circuit is analyzed for many input samples at once, one row per sample. All values are
 unipolar probabilities. The circuits are written gate by gate and analyzed
-with `cap.analyze`. MUX select inputs have probability 0.5 and are uncorrelated with each other and with all
+with `cap.PreparedCircuit`, so the work that
+does not depend on the samples is done once per circuit. MUX select inputs have probability 0.5 and are uncorrelated with each other and with all
 other inputs.
 """
 from functools import lru_cache
 
 import numpy as np
 
-from cap.analysis import analyze
+from cap.analysis import PreparedCircuit
 from cap.copula import check_probabilities
 from cap.partition import group_ptms
 
@@ -26,18 +27,32 @@ def sobel_layer_1_top(x1, x2, x3, x7, x8, x9, s1, s2):
     return _mux(_mux(x1, x3, s1), x2, s2), _mux(_mux(x7, x9, s1), x8, s2)
 
 
-def sobel_circuit(x1, x2, x3, x4, x6, x7, x8, x9, s1, s2, s3):
-    """F of Fig. 7(a). The circuit does not use the center pixel X5."""
+def sobel_signals(x1, x2, x3, x4, x6, x7, x8, x9, s1, s2, s3):
+    """W1, W2 and F of Fig. 7(a). The circuit does not use the center pixel X5."""
     w1, w2 = sobel_layer_1_top(x1, x2, x3, x7, x8, x9, s1, s2)
     w3, w4 = sobel_layer_1_top(x1, x4, x7, x3, x6, x9, s1, s2)
-    return _mux(w1 ^ w2, w3 ^ w4, s3)
+    return w1, w2, _mux(w1 ^ w2, w3 ^ w4, s3)
+
+
+def sobel_circuit(*bits):
+    """F of Fig. 7(a), from the inputs of `sobel_signals`."""
+    return sobel_signals(*bits)[2]
 
 
 # Section IV-A, Example 1, as input numbers of the two circuits above.
 SOBEL_GROUPS = ((0, 5), (1, 6), (2, 7), (0, 2), (3, 4), (5, 7))     # X1X7 X2X8 X3X9 X1X3 X4X6 X7X9
 SOBEL_TOP_GROUPS = ((0, 3), (1, 4), (2, 5))                         # X1X7 X2X8 X3X9
-SOBEL_PTMS = group_ptms(sobel_circuit, 8, SOBEL_GROUPS, selects=3)
-SOBEL_TOP_PTMS = group_ptms(sobel_layer_1_top, 6, SOBEL_TOP_GROUPS, selects=2)
+
+
+def prepare_sobel():
+    """The prepared analyses of F and of layer 1 top. All X inputs share one RNS."""
+    full = group_ptms(sobel_circuit, 8, SOBEL_GROUPS, selects=3)
+    top = group_ptms(sobel_layer_1_top, 6, SOBEL_TOP_GROUPS, selects=2)
+    return (PreparedCircuit(full, model=(np.ones(8), np.ones((1, 8))), groups=SOBEL_GROUPS),
+            PreparedCircuit(top, model=(np.ones(6), np.ones((1, 6))), groups=SOBEL_TOP_GROUPS))
+
+
+_prepared_sobel = lru_cache(prepare_sobel)      # built on first use
 
 
 def mac_relu_circuit(*bits):
@@ -55,9 +70,16 @@ def mac_relu_groups(k):
     return [(i, k + i, 2 * k) for i in range(k)]
 
 
-@lru_cache
-def _mac_relu_ptms(k):
-    return group_ptms(mac_relu_circuit, 2 * k + 1, mac_relu_groups(k), selects=k.bit_length() - 1)
+def prepare_mac_relu(k):
+    """The prepared analysis for k input pairs. One RNS is for the W inputs, one for X and R."""
+    groups = mac_relu_groups(k)
+    A = np.zeros((2, 2 * k + 1))
+    A[0, :k] = A[1, k:] = 1
+    ptms = group_ptms(mac_relu_circuit, 2 * k + 1, groups, selects=k.bit_length() - 1)
+    return PreparedCircuit(ptms, model=(np.ones(2 * k + 1), A), groups=groups)
+
+
+_prepared_mac_relu = lru_cache(prepare_mac_relu)        # built on first use, for each k
 
 
 def _samples(X, name, n=None):
@@ -87,12 +109,8 @@ def sobel(X):
     Returns (P_F, SCC(W1, W2)), one of each per window. The SCC is NaN where W1 or W2 is constant.
     """
     X = _samples(X, "X", 9)
-
-    model = np.ones(8), np.ones((1, 8))
-    top_model = np.ones(6), np.ones((1, 6))
-    full = analyze(SOBEL_PTMS, X[:, [0, 1, 2, 3, 5, 6, 7, 8]], model=model, groups=SOBEL_GROUPS)
-    top = analyze(SOBEL_TOP_PTMS, X[:, [0, 1, 2, 6, 7, 8]], model=top_model, groups=SOBEL_TOP_GROUPS)
-    return full.P_out[:, 0], top.C_out[:, 0, 1]
+    full, top = _prepared_sobel()
+    return full(X[:, [0, 1, 2, 3, 5, 6, 7, 8]]).P_out[:, 0], top(X[:, [0, 1, 2, 6, 7, 8]]).C_out[:, 0, 1]
 
 
 def sobel_target(X):
@@ -126,10 +144,8 @@ def mac_relu(X, W):
     """
     X, W = _mac_inputs(X, W)
     samples, k = X.shape
-    A = np.zeros((2, 2 * k + 1))
-    A[0, :k] = A[1, k:] = 1                                         # RNS of the W inputs, of X and R
     P = np.hstack([W, X, np.full((samples, 1), P_R)])
-    r = analyze(_mac_relu_ptms(k), P, model=(np.ones(2 * k + 1), A), groups=mac_relu_groups(k))
+    r = _prepared_mac_relu(k)(P)
     return r.P_out[:, 2], r.C_out[:, 0, 1]                          # outputs Z, R, F
 
 

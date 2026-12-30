@@ -102,3 +102,32 @@ def test_circuit_with_invalid_outputs_is_rejected():
 def test_ptms_must_match_the_groups(ptm, groups, message):
     with pytest.raises(ValueError, match=message):
         cap.analyze(ptm, [.5, .5], model=([1, 1], np.eye(2)), groups=groups)
+
+
+@pytest.mark.parametrize("mv_method", ["copula", "by_rns"])
+def test_prepared_circuit_equals_analyze_and_does_the_setup_once(monkeypatch, mv_method):
+    groups, C = [(0, 2), (1, 2)], np.array([[1, 0, .5], [0, 1, .5], [.5, .5, 1]])
+    ptms = cap.group_ptms(mux, 3, groups)
+    circuit = cap.PreparedCircuit(ptms, C_in=C, groups=groups, mv_method=mv_method)
+    points = np.random.default_rng(0).random((5, 3))
+    expected = [cap.analyze(ptms, P, model=circuit.model, groups=groups, mv_method=mv_method)
+                for P in points]
+
+    def fail(*args, **kwargs):
+        raise AssertionError("setup ran again")
+
+    for name in ("solve_sng_model", "check_sng_model", "check_ptm", "not_yet_counted", "FHCopula"):
+        monkeypatch.setattr(f"cap.analysis.{name}", fail)
+    ptms[0][:] = 0                                      # the prepared circuit keeps its own copy
+    for P, r in zip(points, expected, strict=True):
+        np.testing.assert_array_equal(circuit(P).p_out, r.p_out)
+        np.testing.assert_array_equal(circuit(P).C_out, r.C_out)
+
+
+def test_prepared_circuit_checks_each_input():
+    circuit = cap.PreparedCircuit(np.eye(4), model=([1, 1], np.eye(2)))
+    for P in ([.5, 1.5], [.5, .5, .5], .5):
+        with pytest.raises(ValueError):
+            circuit(P)
+    with pytest.raises(ValueError, match="read-only"):
+        circuit([.5, .5]).model[1][0, 0] = 0            # it is shared by all results
